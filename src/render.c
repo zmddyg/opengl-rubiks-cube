@@ -50,8 +50,9 @@ static void draw_cubie(const Game *game, int x, int y, int z)
     {
         face = game->move.face;
         /* 投影为 1 的九个小方块属于要转的那一层。先绕原点转，再移到小方块位置。 */
+        /* Game counts clockwise as positive; OpenGL uses the right-hand rule. */
         if (project(x, y, z, normal[face]) == 1)
-            glRotatef(game->angle, (float)normal[face][0], (float)normal[face][1], (float)normal[face][2]);
+            glRotatef(-game->angle, (float)normal[face][0], (float)normal[face][1], (float)normal[face][2]);
     }
     glTranslatef((float)x, (float)y, (float)z);
 
