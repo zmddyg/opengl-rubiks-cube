@@ -1,6 +1,10 @@
 #include "render.h"
 #include <GL/gl.h>
 
+#define TEXTURE_SIZE 64
+
+static GLuint sticker_texture;
+
 /* 每个面都从外面看。三张表依次记录朝外、向右、向下的方向。 */
 static const int normal[FACE_COUNT][3] = {
     { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 }, { -1, 0, 0 }, { 1, 0, 0 }
@@ -22,7 +26,7 @@ static int project(int x, int y, int z, const int direction[3])
     return x * direction[0] + y * direction[1] + z * direction[2];
 }
 
-static void draw_square(int face, float distance, float half)
+static void draw_square(int face, float distance, float half, int textured)
 {
     static const int corner[4][2] = { { -1, -1 }, { -1, 1 }, { 1, 1 }, { 1, -1 } };
     float h, v;
@@ -33,6 +37,8 @@ static void draw_square(int face, float distance, float half)
     {
         h = half * (float)corner[i][0];
         v = half * (float)corner[i][1];
+        if (textured)
+            glTexCoord2f((corner[i][0] + 1) * 0.5f, (1 - corner[i][1]) * 0.5f);
         glVertex3f(distance * normal[face][0] + h * right[face][0] + v * down[face][0],
                    distance * normal[face][1] + h * right[face][1] + v * down[face][1],
                    distance * normal[face][2] + h * right[face][2] + v * down[face][2]);
@@ -60,7 +66,7 @@ static void draw_cubie(const Game *game, int x, int y, int z)
     {
         light = face_light[face];
         glColor3f(0.137f * light, 0.168f * light, 0.211f * light);
-        draw_square(face, 0.482f, 0.482f);
+        draw_square(face, 0.482f, 0.482f, 0);
 
         if (project(x, y, z, normal[face]) == 1)
         {
@@ -68,17 +74,65 @@ static void draw_cubie(const Game *game, int x, int y, int z)
             col = project(x, y, z, right[face]) + 1;
             color = game->cube.color[face][row][col];
             glColor3f(palette[color][0] * light, palette[color][1] * light, palette[color][2] * light);
-            draw_square(face, 0.485f, 0.420f);
+            glEnable(GL_TEXTURE_2D);
+            draw_square(face, 0.485f, 0.420f, 1);
+            glDisable(GL_TEXTURE_2D);
         }
     }
     glPopMatrix();
 }
 
+static int load_texture(const wchar_t *path)
+{
+    HBITMAP bmp;
+    BITMAP info;
+    const unsigned char *pixels;
+    unsigned char rgb[TEXTURE_SIZE][TEXTURE_SIZE][3];
+    int row, col, offset;
+
+    bmp = (HBITMAP)LoadImageW(NULL, path, IMAGE_BITMAP, 0, 0,
+                             LR_LOADFROMFILE | LR_CREATEDIBSECTION);
+    if (bmp == NULL)
+        return 0;
+    if (GetObjectW(bmp, sizeof info, &info) != sizeof info ||
+        info.bmWidth != TEXTURE_SIZE || info.bmHeight != TEXTURE_SIZE ||
+        info.bmBitsPixel != 24 || info.bmWidthBytes < TEXTURE_SIZE * 3 ||
+        info.bmBits == NULL)
+    {
+        DeleteObject(bmp);
+        return 0;
+    }
+
+    pixels = (const unsigned char *)info.bmBits;
+    for (row = 0; row < TEXTURE_SIZE; row++)
+        for (col = 0; col < TEXTURE_SIZE; col++)
+        {
+            /* BMP 一格是 B、G、R 三个字节，OpenGL 这里要 R、G、B。 */
+            offset = row * info.bmWidthBytes + col * 3;
+            rgb[row][col][0] = pixels[offset + 2];
+            rgb[row][col][1] = pixels[offset + 1];
+            rgb[row][col][2] = pixels[offset];
+        }
+    DeleteObject(bmp);
+
+    glGenTextures(1, &sticker_texture);
+    if (sticker_texture == 0)
+        return 0;
+    glBindTexture(GL_TEXTURE_2D, sticker_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, TEXTURE_SIZE, TEXTURE_SIZE,
+                 0, GL_RGB, GL_UNSIGNED_BYTE, rgb);
+    return glGetError() == GL_NO_ERROR;
+}
+
 int render_init(HDC dc, const wchar_t *texture_path)
 {
     (void)dc;
-    (void)texture_path;
-    return 1;
+    return load_texture(texture_path);
 }
 
 void render_scene(const Game *game, const View *view, int width, int height)
@@ -91,6 +145,7 @@ void render_scene(const Game *game, const View *view, int width, int height)
     glClearColor(0.053f, 0.073f, 0.105f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
+    glBindTexture(GL_TEXTURE_2D, sticker_texture);
 
     if (aspect < 1.0f)
         half_height /= aspect;
@@ -111,4 +166,9 @@ void render_scene(const Game *game, const View *view, int width, int height)
 
 void render_shutdown(void)
 {
+    if (sticker_texture != 0)
+    {
+        glDeleteTextures(1, &sticker_texture);
+        sticker_texture = 0;
+    }
 }
