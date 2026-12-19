@@ -1,9 +1,14 @@
 #include "render.h"
 #include <GL/gl.h>
+#include <stdio.h>
+#include <string.h>
 
 #define TEXTURE_SIZE 64
 
+#define PANEL_WIDTH 292
+
 static GLuint sticker_texture;
+static GLuint small_font, title_font;
 
 /* 每个面都从外面看。三张表依次记录朝外、向右、向下的方向。 */
 static const int normal[FACE_COUNT][3] = {
@@ -126,24 +131,166 @@ static int load_texture(const wchar_t *path)
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, TEXTURE_SIZE, TEXTURE_SIZE,
                  0, GL_RGB, GL_UNSIGNED_BYTE, rgb);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     return glGetError() == GL_NO_ERROR;
+}
+
+static GLuint make_font(HDC dc, int height, int weight)
+{
+    HFONT font;
+    HGDIOBJ old_font;
+    GLuint lists;
+
+    font = CreateFontA(-height, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                       DEFAULT_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    if (font == NULL)
+        return 0;
+    old_font = SelectObject(dc, font);
+    if (old_font == NULL || old_font == HGDI_ERROR)
+    {
+        DeleteObject(font);
+        return 0;
+    }
+
+    lists = glGenLists(128);
+    if (lists != 0 && !wglUseFontBitmapsA(dc, 32, 95, lists + 32))
+    {
+        glDeleteLists(lists, 128);
+        lists = 0;
+    }
+
+    SelectObject(dc, old_font);
+    DeleteObject(font);
+    return lists;
 }
 
 int render_init(HDC dc, const wchar_t *texture_path)
 {
-    (void)dc;
-    return load_texture(texture_path);
+    if (!load_texture(texture_path))
+        return 0;
+    small_font = make_font(dc, 17, FW_NORMAL);
+    title_font = make_font(dc, 34, FW_SEMIBOLD);
+    return small_font != 0 && title_font != 0;
+}
+
+static void draw_text(GLuint font, float x, float y, const char *text)
+{
+    glRasterPos2f(x, y);
+    glListBase(font);
+    glCallLists((GLsizei)strlen(text), GL_UNSIGNED_BYTE, text);
+}
+
+static void fill_rect(float x, float y, float width, float height)
+{
+    glBegin(GL_QUADS);
+    glVertex2f(x, y);
+    glVertex2f(x + width, y);
+    glVertex2f(x + width, y + height);
+    glVertex2f(x, y + height);
+    glEnd();
+}
+
+static void screen_coordinates(int width, int height)
+{
+    glViewport(0, 0, width, height);
+    glDisable(GL_DEPTH_TEST);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, width, height, 0.0, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+}
+
+static void draw_background(int width, int height)
+{
+    screen_coordinates(width, height);
+    glBegin(GL_QUADS);
+    glColor3f(0.087f, 0.115f, 0.160f);
+    glVertex2i(0, 0);
+    glVertex2i(width, 0);
+    glColor3f(0.044f, 0.061f, 0.091f);
+    glVertex2i(width, height);
+    glVertex2i(0, height);
+    glEnd();
+}
+
+static void draw_key(float x, float y, float width, const char *key)
+{
+    glColor3f(0.151f, 0.196f, 0.252f);
+    fill_rect(x, y, width, 25.0f);
+    glColor3f(0.87f, 0.92f, 0.96f);
+    draw_text(small_font, x + 8.0f, y + 18.0f, key);
+}
+
+static void draw_control(float x, float y, const char *key, const char *meaning)
+{
+    draw_key(x, y, 104.0f, key);
+    glColor3f(0.72f, 0.79f, 0.85f);
+    draw_text(small_font, x + 117.0f, y + 18.0f, meaning);
+}
+
+static void draw_panel(const Game *game, int width, int height, int stage_width)
+{
+    static const char *keys[FACE_COUNT] = { "F", "B", "U", "D", "L", "R" };
+    float left = (float)stage_width + 24.0f;
+    char moves[24];
+    int i;
+
+    screen_coordinates(width, height);
+    glColor3f(0.069f, 0.091f, 0.125f);
+    fill_rect((float)stage_width, 0.0f, (float)(width - stage_width), (float)height);
+    glColor3f(0.174f, 0.221f, 0.274f);
+    fill_rect((float)stage_width, 0.0f, 1.0f, (float)height);
+    fill_rect(left, 112.0f, 244.0f, 1.0f);
+    fill_rect(left, 230.0f, 244.0f, 1.0f);
+    fill_rect(left, 367.0f, 244.0f, 1.0f);
+
+    glColor3f(0.94f, 0.97f, 0.99f);
+    draw_text(title_font, left, 60.0f, "3x3 Cube");
+    glColor3f(0.43f, 0.90f, 0.72f);
+    if (game->kind == MOVE_SCRAMBLE)
+        draw_text(small_font, left, 91.0f, "Scrambling");
+    else if (game->kind != MOVE_NONE)
+        draw_text(small_font, left, 91.0f, "Turning");
+    else if (cube_is_solved(&game->cube))
+        draw_text(small_font, left, 91.0f, "Solved");
+    else
+        draw_text(small_font, left, 91.0f, "In play");
+
+    snprintf(moves, sizeof moves, "Moves  %u", game->steps);
+    glColor3f(0.72f, 0.79f, 0.85f);
+    draw_text(small_font, left + 138.0f, 91.0f, moves);
+    draw_text(small_font, left, 143.0f, "TURN A LAYER");
+    for (i = 0; i < FACE_COUNT; i++)
+        draw_key(left + 38.0f * i, 156.0f, 30.0f, keys[i]);
+    glColor3f(0.72f, 0.79f, 0.85f);
+    draw_text(small_font, left, 209.0f, "Shift + face   Counterclockwise");
+
+    draw_text(small_font, left, 254.0f, "PLAY");
+    draw_control(left, 266.0f, "Space", "Scramble");
+    draw_control(left, 296.0f, "Z", "Undo turn");
+    draw_control(left, 326.0f, "N", "Reset cube");
+
+    draw_text(small_font, left, 392.0f, "VIEW");
+    draw_control(left, 403.0f, "Arrows", "Orbit");
+    draw_control(left, 433.0f, "Ctrl + arrows", "Pan");
+    draw_control(left, 463.0f, "Home", "Reset view");
+    draw_text(small_font, left, 510.0f, "Esc   Quit");
 }
 
 void render_scene(const Game *game, const View *view, int width, int height)
 {
-    float aspect = (float)width / (float)height;
-    float half_height = 0.365f;
+    int stage_width = width - PANEL_WIDTH;
+    float aspect, half_height = 0.365f;
     int x, y, z;
 
-    glViewport(0, 0, width, height);
-    glClearColor(0.053f, 0.073f, 0.105f, 1.0f);
+    if (stage_width < 1)
+        return;
+    aspect = (float)stage_width / (float)height;
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    draw_background(width, height);
+    glViewport(0, 0, stage_width, height);
     glEnable(GL_DEPTH_TEST);
     glBindTexture(GL_TEXTURE_2D, sticker_texture);
 
@@ -162,6 +309,8 @@ void render_scene(const Game *game, const View *view, int width, int height)
         for (y = -1; y <= 1; y++)
             for (z = -1; z <= 1; z++)
                 draw_cubie(game, x, y, z);
+
+    draw_panel(game, width, height, stage_width);
 }
 
 void render_shutdown(void)
@@ -170,5 +319,15 @@ void render_shutdown(void)
     {
         glDeleteTextures(1, &sticker_texture);
         sticker_texture = 0;
+    }
+    if (small_font != 0)
+    {
+        glDeleteLists(small_font, 128);
+        small_font = 0;
+    }
+    if (title_font != 0)
+    {
+        glDeleteLists(title_font, 128);
+        title_font = 0;
     }
 }
