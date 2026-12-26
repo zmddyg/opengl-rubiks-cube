@@ -1,0 +1,35 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main, build/windows-ci]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows / MinGW-w64
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the Win32 program
+        run: |
+          set "PATH=C:\msys64\ucrt64\bin;C:\mingw64\bin;%PATH%"
+          gcc --version || exit /b 1
+          if not exist assets\sticker.bmp exit /b 1
+          call build.bat || exit /b 1
+          if not exist cube.exe exit /b 1
+      - name: Run cube and game tests
+        run: |
+          set "PATH=C:\msys64\ucrt64\bin;C:\mingw64\bin;%PATH%"
+          call build.bat test
