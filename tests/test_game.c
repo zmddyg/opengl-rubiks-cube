@@ -94,6 +94,18 @@ static void test_scramble(void)
         assert(game.steps == 0 && game.history_count == 0);
         assert(!game_update(&game, now));
         assert(!game_undo(&game, now));
+
+        /* 撤销只退回打乱后的局面，不能继续退回打乱前。 */
+        assert(game_turn(&game, U, COUNTERCLOCKWISE, now));
+        now += TURN_MS;
+        assert(game_update(&game, now));
+        assert(game.steps == 1 && game.history_count == 1);
+        assert(game_undo(&game, now));
+        now += TURN_MS;
+        assert(game_update(&game, now));
+        assert_same_cube(&game.cube, &expected);
+        assert(game.steps == 0 && game.history_count == 0);
+        assert(!game_undo(&game, now));
     }
 }
 

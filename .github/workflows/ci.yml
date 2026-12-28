@@ -1,0 +1,81 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main, 'build/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  windows:
+    name: Windows / MinGW-w64
+    runs-on: windows-latest
+    timeout-minutes: 10
+    outputs:
+      release: ${{ steps.check_merge.outputs.release }}
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the Win32 program
+        run: |
+          set "PATH=C:\msys64\ucrt64\bin;C:\mingw64\bin;%PATH%"
+          gcc --version || exit /b 1
+          if not exist assets\sticker.bmp exit /b 1
+          call build.bat || exit /b 1
+          if not exist cube.exe exit /b 1
+      - name: Run cube and game tests
+        run: |
+          set "PATH=C:\msys64\ucrt64\bin;C:\mingw64\bin;%PATH%"
+          call build.bat test
+      - name: Check the v1.0 merge
+        id: check_merge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'zmddyg/opengl-rubiks-cube'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr="repos/$GITHUB_REPOSITORY/pulls/8"
+          merge=$(gh api "$pr" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')
+          [[ "$merge" == "$GITHUB_SHA" ]] || exit 0
+
+          # 成员 B 可以直接审核合并，也可以先批准，由组长合并。
+          merger=$(gh api "$pr" --jq '.merged_by.login')
+          if [[ "$merger" != "zirui1121" ]]; then
+            review=$(gh api "$pr/reviews" --paginate --jq '.[] | select(.user.login == "zirui1121" and .state != "COMMENTED") | .state' | tail -n 1)
+            if [[ "$review" != "APPROVED" ]]; then
+              echo "::error::PR #8 is missing the designated review. No tag was created."
+              exit 1
+            fi
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+  tag:
+    name: Tag the verified v1.0 merge
+    needs: windows
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.windows.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create v1.0 without moving an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git_api="repos/$GITHUB_REPOSITORY/git"
+          existing=$(gh api "$git_api/matching-refs/tags/v1.0" --jq '.[] | select(.ref == "refs/tags/v1.0") | .object.sha')
+          [[ "$existing" != "$GITHUB_SHA" ]] || exit 0
+          if [[ -n "$existing" ]]; then
+            echo "::error::v1.0 already exists on a different object."
+            exit 1
+          fi
+          gh api "$git_api/refs" -f ref=refs/tags/v1.0 -f sha="$GITHUB_SHA"
