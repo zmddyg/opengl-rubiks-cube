@@ -24,7 +24,6 @@ static const float palette[COLOR_COUNT][3] = {
     { 0.97f, 0.98f, 0.95f }, { 1.00f, 0.84f, 0.19f }, { 0.27f, 0.82f, 0.49f },
     { 0.26f, 0.57f, 0.99f }, { 1.00f, 0.54f, 0.22f }, { 0.96f, 0.28f, 0.33f }
 };
-static const float face_light[FACE_COUNT] = { 1.00f, 0.76f, 0.95f, 0.85f, 0.88f, 0.88f };
 
 static int project(int x, int y, int z, const int direction[3])
 {
@@ -38,6 +37,7 @@ static void draw_square(int face, float distance, float half, int textured)
     int i;
 
     glBegin(GL_QUADS);
+    glNormal3f((float)normal[face][0], (float)normal[face][1], (float)normal[face][2]);
     for (i = 0; i < 4; i++)
     {
         h = half * (float)corner[i][0];
@@ -54,7 +54,6 @@ static void draw_square(int face, float distance, float half, int textured)
 static void draw_cubie(const Game *game, int x, int y, int z)
 {
     int face, row, col, color;
-    float light;
 
     glPushMatrix();
     if (game->kind != MOVE_NONE)
@@ -69,8 +68,7 @@ static void draw_cubie(const Game *game, int x, int y, int z)
 
     for (face = 0; face < FACE_COUNT; face++)
     {
-        light = face_light[face];
-        glColor3f(0.137f * light, 0.168f * light, 0.211f * light);
+        glColor3f(0.137f, 0.168f, 0.211f);
         draw_square(face, 0.482f, 0.482f, 0);
 
         if (project(x, y, z, normal[face]) == 1)
@@ -78,7 +76,7 @@ static void draw_cubie(const Game *game, int x, int y, int z)
             row = project(x, y, z, down[face]) + 1;
             col = project(x, y, z, right[face]) + 1;
             color = game->cube.color[face][row][col];
-            glColor3f(palette[color][0] * light, palette[color][1] * light, palette[color][2] * light);
+            glColor3fv(palette[color]);
             glEnable(GL_TEXTURE_2D);
             draw_square(face, 0.485f, 0.420f, 1);
             glDisable(GL_TEXTURE_2D);
@@ -167,8 +165,21 @@ static GLuint make_font(HDC dc, int height, int weight)
 
 int render_init(HDC dc, const wchar_t *texture_path)
 {
+    static const GLfloat ambient[] = { 0.72f, 0.72f, 0.72f, 1.0f };
+    static const GLfloat diffuse[] = { 0.33f, 0.33f, 0.33f, 1.0f };
+    static const GLfloat direction[] = { -0.32f, 0.62f, 1.0f, 0.0f };
+
     if (!load_texture(texture_path))
         return 0;
+
+    /* 灯的方向固定，转动小方块时由 OpenGL 根据转过的法线重新算亮度。 */
+    glLightModelfv(GL_LIGHT_MODEL_AMBIENT, ambient);
+    glLightfv(GL_LIGHT0, GL_DIFFUSE, diffuse);
+    glLightfv(GL_LIGHT0, GL_POSITION, direction);
+    glEnable(GL_LIGHT0);
+    glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
+    glEnable(GL_COLOR_MATERIAL);
+
     small_font = make_font(dc, 17, FW_NORMAL);
     title_font = make_font(dc, 34, FW_SEMIBOLD);
     return small_font != 0 && title_font != 0;
@@ -225,9 +236,9 @@ static void draw_key(float x, float y, float width, const char *key)
 
 static void draw_control(float x, float y, const char *key, const char *meaning)
 {
-    draw_key(x, y, 104.0f, key);
+    draw_key(x, y, 110.0f, key);
     glColor3f(0.72f, 0.79f, 0.85f);
-    draw_text(small_font, x + 117.0f, y + 18.0f, meaning);
+    draw_text(small_font, x + 124.0f, y + 18.0f, meaning);
 }
 
 static void draw_panel(const Game *game, int width, int height, int stage_width)
@@ -292,6 +303,7 @@ void render_scene(const Game *game, const View *view, int width, int height)
     draw_background(width, height);
     glViewport(0, 0, stage_width, height);
     glEnable(GL_DEPTH_TEST);
+    glEnable(GL_LIGHTING);
     glBindTexture(GL_TEXTURE_2D, sticker_texture);
 
     if (aspect < 1.0f)
@@ -310,6 +322,7 @@ void render_scene(const Game *game, const View *view, int width, int height)
             for (z = -1; z <= 1; z++)
                 draw_cubie(game, x, y, z);
 
+    glDisable(GL_LIGHTING);
     draw_panel(game, width, height, stage_width);
 }
 
