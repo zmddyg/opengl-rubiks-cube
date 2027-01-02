@@ -9,6 +9,7 @@ static void start_move(Game *game, Move move, enum MoveKind kind, uint32_t now)
     game->kind = kind;
     game->start_time = now;
     game->angle = 0.0f;
+    game->hint_steps = HINT_HIDDEN;
 }
 
 static void start_scramble_move(Game *game, uint32_t now)
@@ -27,7 +28,7 @@ static void start_scramble_move(Game *game, uint32_t now)
     start_move(game, move, MOVE_SCRAMBLE, now);
 }
 
-static void remember_player_move(Game *game)
+static void remember_move(Game *game)
 {
     if (game->history_count == HISTORY_LIMIT) {
         memmove(game->history, game->history + 1,
@@ -43,6 +44,7 @@ void game_reset(Game *game)
     *game = (Game){0};
     cube_reset(&game->cube);
     game->previous_scramble_face = -1;
+    game->hint_steps = HINT_HIDDEN;
 }
 
 int game_turn(Game *game, int face, int direction, uint32_t now)
@@ -67,16 +69,68 @@ int game_undo(Game *game, uint32_t now)
     return 1;
 }
 
+static void start_scramble(Game *game, int steps, uint32_t now)
+{
+    game->history_count = 0;
+    game->steps = 0;
+    game->scramble_left = steps;
+    game->previous_scramble_face = -1;
+    start_scramble_move(game, now);
+}
+
 int game_scramble(Game *game, uint32_t now)
 {
     if (game->kind != MOVE_NONE) {
         return 0;
     }
-    game->history_count = 0;
-    game->steps = 0;
-    game->scramble_left = SCRAMBLE_STEPS;
-    game->previous_scramble_face = -1;
-    start_scramble_move(game, now);
+    start_scramble(game, SCRAMBLE_STEPS, now);
+    return 1;
+}
+
+int game_practice(Game *game, uint32_t now)
+{
+    if (game->kind != MOVE_NONE) {
+        return 0;
+    }
+    /* 空格沿用当前局面，训练必须从复原态开始，才能保证六步内有解。 */
+    game_reset(game);
+    start_scramble(game, SOLVER_MAX_TURNS, now);
+    return 1;
+}
+
+int game_hint(Game *game)
+{
+    Move solution[SOLVER_MAX_TURNS];
+    if (game->kind != MOVE_NONE) {
+        return 0;
+    }
+    game->hint_steps = cube_solve_short(&game->cube, solution);
+    if (game->hint_steps > 0) {
+        game->hint_move = solution[0];
+    }
+    return 1;
+}
+
+static void start_solution_move(Game *game, uint32_t now)
+{
+    start_move(game, game->solution[game->solution_next], MOVE_SOLUTION, now);
+    ++game->solution_next;
+}
+
+int game_play_solution(Game *game, uint32_t now)
+{
+    int count;
+    if (game->kind != MOVE_NONE) {
+        return 0;
+    }
+    count = cube_solve_short(&game->cube, game->solution);
+    if (count <= 0) {
+        game->hint_steps = count;
+        return 1;
+    }
+    game->solution_count = count;
+    game->solution_next = 0;
+    start_solution_move(game, now);
     return 1;
 }
 
@@ -96,12 +150,20 @@ int game_update(Game *game, uint32_t now)
     }
 
     cube_turn(&game->cube, game->move);
-    if (game->kind == MOVE_PLAYER) {
-        remember_player_move(game);
+    if (game->kind == MOVE_PLAYER || game->kind == MOVE_SOLUTION) {
+        remember_move(game);
+    }
+    if (game->kind == MOVE_SOLUTION) {
+        if (game->solution_next < game->solution_count) {
+            start_solution_move(game, now);
+            return 1;
+        }
+        game->solution_count = 0;
+        game->solution_next = 0;
     } else if (game->kind == MOVE_UNDO) {
         --game->history_count;
         --game->steps;
-    } else if (--game->scramble_left > 0) {
+    } else if (game->kind == MOVE_SCRAMBLE && --game->scramble_left > 0) {
         start_scramble_move(game, now);
         return 1;
     }
