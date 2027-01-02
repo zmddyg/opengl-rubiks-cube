@@ -241,6 +241,35 @@ static void draw_control(float x, float y, const char *key, const char *meaning)
     draw_text(small_font, x + 124.0f, y + 18.0f, meaning);
 }
 
+static void draw_training_note(const Game *game, float left, float y)
+{
+    static const char face_letter[] = "UDFBLR";
+    char note[48];
+
+    glColor3f(0.43f, 0.90f, 0.72f);
+    if (game->kind == MOVE_SOLUTION)
+        snprintf(note, sizeof note, "Step %d/%d   %c%s", game->solution_next, game->solution_count,
+                 face_letter[game->move.face], game->move.direction == COUNTERCLOCKWISE ? "'" : "");
+    else if (game->hint_steps > 0)
+        snprintf(note, sizeof note, "Hint  %c%s   %d remaining", face_letter[game->hint_move.face],
+                 game->hint_move.direction == COUNTERCLOCKWISE ? "'" : "", game->hint_steps);
+    else if (game->hint_steps == SOLVER_NO_PATH)
+    {
+        glColor3f(0.99f, 0.76f, 0.43f);
+        snprintf(note, sizeof note, "No path within %d turns", SOLVER_MAX_TURNS);
+    }
+    else if (game->hint_steps == SOLVER_NO_MEMORY)
+    {
+        glColor3f(0.99f, 0.76f, 0.43f);
+        draw_text(small_font, left, y, "Search unavailable");
+        return;
+    }
+    else
+        return;
+
+    draw_text(small_font, left, y, note);
+}
+
 static void draw_panel(const Game *game, int width, int height, int stage_width)
 {
     static const char *keys[FACE_COUNT] = { "F", "B", "U", "D", "L", "R" };
@@ -253,41 +282,46 @@ static void draw_panel(const Game *game, int width, int height, int stage_width)
     fill_rect((float)stage_width, 0.0f, (float)(width - stage_width), (float)height);
     glColor3f(0.174f, 0.221f, 0.274f);
     fill_rect((float)stage_width, 0.0f, 1.0f, (float)height);
-    fill_rect(left, 112.0f, 244.0f, 1.0f);
-    fill_rect(left, 230.0f, 244.0f, 1.0f);
-    fill_rect(left, 367.0f, 244.0f, 1.0f);
+    fill_rect(left, 117.0f, 244.0f, 1.0f);
+    fill_rect(left, 205.0f, 244.0f, 1.0f);
+    fill_rect(left, 382.0f, 244.0f, 1.0f);
 
     glColor3f(0.94f, 0.97f, 0.99f);
-    draw_text(title_font, left, 60.0f, "3x3 Cube");
+    draw_text(title_font, left, 52.0f, "3x3 Cube");
     glColor3f(0.43f, 0.90f, 0.72f);
     if (game->kind == MOVE_SCRAMBLE)
-        draw_text(small_font, left, 91.0f, "Scrambling");
+        draw_text(small_font, left, 81.0f, "Scrambling");
+    else if (game->kind == MOVE_SOLUTION)
+        draw_text(small_font, left, 81.0f, "Playing solution");
     else if (game->kind != MOVE_NONE)
-        draw_text(small_font, left, 91.0f, "Turning");
+        draw_text(small_font, left, 81.0f, "Turning");
     else if (cube_is_solved(&game->cube))
-        draw_text(small_font, left, 91.0f, "Solved");
+        draw_text(small_font, left, 81.0f, "Solved");
     else
-        draw_text(small_font, left, 91.0f, "In play");
+        draw_text(small_font, left, 81.0f, "In play");
+    draw_training_note(game, left, 105.0f);
 
     snprintf(moves, sizeof moves, "Moves  %u", game->steps);
     glColor3f(0.72f, 0.79f, 0.85f);
-    draw_text(small_font, left + 138.0f, 91.0f, moves);
-    draw_text(small_font, left, 143.0f, "TURN A LAYER");
+    draw_text(small_font, left + 138.0f, 81.0f, moves);
+    draw_text(small_font, left, 138.0f, "TURN A LAYER");
     for (i = 0; i < FACE_COUNT; i++)
-        draw_key(left + 38.0f * i, 156.0f, 30.0f, keys[i]);
+        draw_key(left + 38.0f * i, 148.0f, 30.0f, keys[i]);
     glColor3f(0.72f, 0.79f, 0.85f);
-    draw_text(small_font, left, 209.0f, "Shift + face   Counterclockwise");
+    draw_text(small_font, left, 192.0f, "Shift + face   Counterclockwise");
 
-    draw_text(small_font, left, 254.0f, "PLAY");
-    draw_control(left, 266.0f, "Space", "Scramble");
-    draw_control(left, 296.0f, "Z", "Undo turn");
-    draw_control(left, 326.0f, "N", "Reset cube");
+    draw_text(small_font, left, 225.0f, "PLAY");
+    draw_control(left, 235.0f, "Space", "Scramble (18)");
+    draw_control(left, 263.0f, "T", "Practice (6)");
+    draw_control(left, 291.0f, "H", "Next move");
+    draw_control(left, 319.0f, "P", "Play solution");
+    draw_control(left, 347.0f, "Z / N", "Undo / reset");
 
-    draw_text(small_font, left, 392.0f, "VIEW");
-    draw_control(left, 403.0f, "Arrows", "Orbit");
-    draw_control(left, 433.0f, "Ctrl + arrows", "Pan");
-    draw_control(left, 463.0f, "Home", "Reset view");
-    draw_text(small_font, left, 510.0f, "Esc   Quit");
+    draw_text(small_font, left, 402.0f, "VIEW");
+    draw_control(left, 411.0f, "Arrows", "Orbit");
+    draw_control(left, 439.0f, "Ctrl + arrows", "Pan");
+    draw_control(left, 467.0f, "Home", "Reset view");
+    draw_text(small_font, left, 515.0f, "Esc   Quit");
 }
 
 void render_scene(const Game *game, const View *view, int width, int height)
