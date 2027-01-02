@@ -164,6 +164,117 @@ static void test_reset_and_tick_wrap(void)
     assert(!game_update(&game, 10000));
 }
 
+static void test_practice_solution(void)
+{
+    Game game;
+    Cube practice, expected;
+    Move hint, solution[SOLVER_MAX_TURNS];
+    uint32_t now = 0;
+    int previous = -1, steps;
+
+    game_reset(&game);
+    assert(game.hint_steps == HINT_HIDDEN);
+    assert(game_hint(&game) && game.hint_steps == 0);
+    assert(game_play_solution(&game, now) && game.kind == MOVE_NONE);
+
+    /* 先手动转一层，确认 T 从复原态开始，且不带入旧记录。 */
+    assert(game_turn(&game, F, CLOCKWISE, now));
+    assert(!game_practice(&game, now));
+    now += TURN_MS;
+    assert(game_update(&game, now));
+    assert(game_hint(&game) && game.hint_steps == 1);
+    srand(42);
+    assert(game_practice(&game, now));
+    assert(game.hint_steps == HINT_HIDDEN);
+    assert(!game_hint(&game) && !game_play_solution(&game, now));
+    cube_reset(&expected);
+    for (int i = 0; i < SOLVER_MAX_TURNS; ++i) {
+        assert(game.kind == MOVE_SCRAMBLE && game.move.face != previous);
+        assert(game.scramble_left == SOLVER_MAX_TURNS - i);
+        assert_same_cube(&game.cube, &expected);
+        previous = game.move.face;
+        cube_turn(&expected, game.move);
+        now += SCRAMBLE_MS;
+        assert(game_update(&game, now));
+    }
+    assert_same_cube(&game.cube, &expected);
+    assert(game.kind == MOVE_NONE && game.scramble_left == 0);
+    practice = game.cube;
+    assert(game_hint(&game));
+    steps = game.hint_steps;
+    assert(steps > 0 && steps <= SOLVER_MAX_TURNS);
+    assert_same_cube(&game.cube, &practice);
+    assert(game.steps == 0 && game.history_count == 0);
+    hint = game.hint_move;
+    cube_turn(&expected, hint);
+    assert(cube_solve_short(&expected, solution) == steps - 1);
+
+    assert(game_play_solution(&game, now));
+    assert(game.hint_steps == HINT_HIDDEN);
+    assert(game.move.face == hint.face && game.move.direction == hint.direction);
+    expected = practice;
+    for (int i = 0; i < steps; ++i) {
+        assert(game.kind == MOVE_SOLUTION);
+        assert(game.solution_count == steps && game.solution_next == i + 1);
+        assert(!game_hint(&game) && !game_play_solution(&game, now));
+        assert(!game_practice(&game, now) && !game_scramble(&game, now));
+        assert(!game_turn(&game, R, CLOCKWISE, now) && !game_undo(&game, now));
+        assert(game_update(&game, now + TURN_MS - 1));
+        assert_same_cube(&game.cube, &expected);
+        assert(game.history_count == i && game.steps == (unsigned int)i);
+        cube_turn(&expected, game.move);
+        now += TURN_MS;
+        assert(game_update(&game, now));
+        assert_same_cube(&game.cube, &expected);
+    }
+    assert(game.kind == MOVE_NONE && game.solution_count == 0 && game.solution_next == 0);
+    assert(cube_is_solved(&game.cube));
+    assert(game.history_count == steps && game.steps == (unsigned int)steps);
+    for (int i = 0; i < steps; ++i) {
+        assert(game_undo(&game, now));
+        now += TURN_MS;
+        assert(game_update(&game, now));
+    }
+    assert_same_cube(&game.cube, &practice);
+    assert(game.steps == 0 && !game_undo(&game, now));
+}
+
+static void test_solution_limit_and_reset(void)
+{
+    static const int faces[] = {R, U, F, L, D, B, R};
+    Game game;
+    Cube saved;
+    uint32_t now = 0;
+    game_reset(&game);
+    for (int i = 0; i < 7; ++i) {
+        assert(game_turn(&game, faces[i], CLOCKWISE, now));
+        now += TURN_MS;
+        assert(game_update(&game, now));
+    }
+    saved = game.cube;
+    assert(game_hint(&game) && game.hint_steps == SOLVER_NO_PATH);
+    assert(game_play_solution(&game, now) && game.hint_steps == SOLVER_NO_PATH);
+    assert(game.kind == MOVE_NONE && game.solution_count == 0);
+    assert(game.steps == 7 && game.history_count == 7);
+    assert_same_cube(&game.cube, &saved);
+
+    /* 撤回第七步后正好有六步解。播完第一步，在第二步中途复位。 */
+    assert(game_undo(&game, now) && game.hint_steps == HINT_HIDDEN);
+    now += TURN_MS;
+    assert(game_update(&game, now));
+    assert(game_play_solution(&game, now) && game.solution_count == 6);
+    now += TURN_MS;
+    assert(game_update(&game, now) && game.solution_next == 2);
+    assert(game.steps == 7 && game.history_count == 7);
+    assert(game_update(&game, now + TURN_MS / 2));
+    game_reset(&game);
+    assert(game.solution_count == 0 && game.solution_next == 0);
+    assert(game.hint_steps == HINT_HIDDEN && game.kind == MOVE_NONE);
+    assert(game.steps == 0 && game.history_count == 0 && game.angle == 0.0f);
+    assert(!game_update(&game, now + TURN_MS));
+    assert(cube_is_solved(&game.cube));
+}
+
 int main(void)
 {
     test_turn_and_undo();
@@ -171,5 +282,8 @@ int main(void)
     test_full_history();
     test_reset_and_tick_wrap();
     puts("Game tests passed: timing, undo, scramble, history, reset and tick wrap.");
+    test_practice_solution();
+    test_solution_limit_and_reset();
+    puts("Training tests passed: practice, hint, playback, undo, six-turn limit and reset.");
     return 0;
 }

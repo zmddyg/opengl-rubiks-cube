@@ -96,6 +96,9 @@ static void handle_key(HWND window, WPARAM key, LPARAM flags)
         case VK_ESCAPE: DestroyWindow(window); return;
         case VK_HOME:   reset_view(); break;
         case VK_SPACE:  game_scramble(&game, now); break;
+        case 'T':       game_practice(&game, now); break;
+        case 'H':       game_hint(&game); break;
+        case 'P':       game_play_solution(&game, now); break;
         case 'Z':       game_undo(&game, now); break;
         case 'N':       game_reset(&game); break;
         default:
